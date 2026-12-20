@@ -37,6 +37,7 @@ cp .env.example .env   # then fill in your Cookidoo credentials
 | `COOKIDOO_LANGUAGE` | `fr-FR` | Site language (e.g. `de-DE`); also the language guided-cooking settings are written in |
 | `COOKIDOO_DEVICE` | — (detected) | Thermomix recipes are written for (`TM5`, `TM6`, `TM7`). Unset: from the devices linked to the account (TM6 rules if a TM6 is among them), else TM6 |
 | `COOKIDOO_IMAGE_DIRS` | — (upload disabled) | Folders `upload_custom_recipe_image` may read images from, separated by `:` (`;` on Windows) |
+| `COOKIDOO_TLS_IMPERSONATE` | `chrome` | Browser TLS fingerprint used for recipe **write** requests (create/update/delete). `off` (or empty) disables it and falls back to plain aiohttp; a specific target like `chrome131` pins it. See [Recipe writes and Cookidoo's edge](#recipe-writes-and-cookidoos-edge) |
 | `COOKIDOO_MCP_TRANSPORT` | `stdio` | `stdio` or `http` (same as `--transport`) |
 | `COOKIDOO_MCP_HOST` | `127.0.0.1` | HTTP bind address. Any non-loopback address requires `COOKIDOO_MCP_TOKEN` |
 | `COOKIDOO_MCP_PORT` | `8000` | HTTP port |
@@ -49,6 +50,30 @@ Hosts the server connects to, for an allow-list on such a proxy: `ciam.prod.cook
 and `eu.login.vorwerk.com` (login), the Cookidoo site of your country, e.g. `cookidoo.ch`
 (everything else), and `api-eu.cloudinary.com` (only `upload_custom_recipe_image`). Seen on a
 login with country `ch` through a recording proxy, 5.12.2026.
+
+## Recipe writes and Cookidoo's edge
+
+Cookidoo serves its API behind an edge (Cloudflare) that fingerprints the TLS / HTTP-2
+handshake. Reads, login and endpoint discovery pass from an ordinary HTTP client, but the
+**write** endpoints for custom recipes (create, update, delete) are rejected at the edge with a
+generic `403` *before the request ever reaches the application* — a plain Python/aiohttp client
+simply cannot save a recipe, while a real browser can. (Verified: the identical write request
+gets `403` from a plain client and `200` with a browser fingerprint.)
+
+So the server sends **only the mutating requests to the Cookidoo API host** with a real
+browser's TLS fingerprint, using [`curl_cffi`](https://pypi.org/project/curl-cffi/)
+(`impersonate="chrome"`). Everything else — login (on the separate Vorwerk/CIAM host) and all
+reads — keeps the normal aiohttp path unchanged. TLS certificate verification stays on and the
+egress-proxy support (`HTTPS_PROXY` / `NO_PROXY`) is preserved.
+
+This is controlled by `COOKIDOO_TLS_IMPERSONATE` (default `chrome`). Set it to `off` (or an
+empty value) to disable impersonation and fall back to plain aiohttp — recipe writes are then
+expected to fail with a `403` while reads keep working. The value is read at login, so a change
+takes effect on the next (re)connect.
+
+> Edge fingerprinting rules can change over time. If writes start failing again, updating
+> `curl_cffi` or pinning a newer `COOKIDOO_TLS_IMPERSONATE` target (e.g. `chrome131`) is the
+> first thing to try.
 
 ## Usage
 

@@ -66,6 +66,7 @@ from devices import (
 from guided import to_instruction
 from schemas import CustomRecipe
 from security import failure_host_trace, redact, register_secret
+from tls_impersonation import ImpersonatingClientSession, impersonation_target
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,23 @@ class MoveError(Exception):
         self.rollback_error = rollback_error
 
 
-def new_session() -> ClientSession:
+def _api_host_of(localization: object) -> str | None:
+    """The host of a localization's API URL, or None when it is not a usable URL.
+
+    Defensive on purpose: the only consumer is the browser-TLS impersonation toggle,
+    which must never make login fail. A missing or non-string url (e.g. in tests) simply
+    turns impersonation off for that session rather than raising.
+    """
+    url = getattr(localization, "url", None)
+    if not isinstance(url, str):
+        return None
+    try:
+        return URL(url).host
+    except (ValueError, TypeError):  # pragma: no cover - defensive; URL(str) virtually never raises
+        return None
+
+
+def new_session(api_host: str | None = None) -> ClientSession:
     """
     The session for the Cookidoo login and API calls.
 
@@ -160,8 +177,22 @@ def new_session() -> ClientSession:
     that reach the internet only through an egress proxy. HTTPS still goes end to end
     through a CONNECT tunnel, with the default TLS verification: keep it that way.
     The trace remembers which host a failed request went to (see security.network_cause).
+
+    api_host: when given (and impersonation is enabled), mutating writes to that host are
+    sent with a browser TLS fingerprint, since Cookidoo's edge blocks plain clients on the
+    custom-recipe write endpoints; reads and login keep the plain aiohttp path. See
+    tls_impersonation.
     """
-    return ClientSession(trust_env=True, trace_configs=[failure_host_trace()])
+    trace_configs = [failure_host_trace()]
+    impersonate = impersonation_target()
+    if api_host and impersonate:
+        return ImpersonatingClientSession(
+            api_host=api_host,
+            impersonate=impersonate,
+            trust_env=True,
+            trace_configs=trace_configs,
+        )
+    return ClientSession(trust_env=True, trace_configs=trace_configs)
 
 
 LOGIN_ERRORS = {
@@ -269,7 +300,7 @@ class CookidooService:
                 f"language '{self.settings.language}'"
             )
 
-        session = new_session()
+        session = new_session(api_host=_api_host_of(localizations[0]))
         try:
             client = Cookidoo(
                 session=session,
