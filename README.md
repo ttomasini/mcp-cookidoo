@@ -53,27 +53,48 @@ login with country `ch` through a recording proxy, 5.12.2026.
 
 ## Recipe writes and Cookidoo's edge
 
-Cookidoo serves its API behind an edge (Cloudflare) that fingerprints the TLS / HTTP-2
-handshake. Reads, login and endpoint discovery pass from an ordinary HTTP client, but the
-**write** endpoints for custom recipes (create, update, delete) are rejected at the edge with a
-generic `403` *before the request ever reaches the application* — a plain Python/aiohttp client
-simply cannot save a recipe, while a real browser can. (Verified: the identical write request
-gets `403` from a plain client and `200` with a browser fingerprint.)
+Saving a custom recipe the way the stock client does — one immediate PATCH with the whole
+recipe — fails against the live site. Three independent causes had to be fixed for writes to
+succeed, each verified by sending the identical request with one variable changed at a time:
 
-So the server sends **only the mutating requests to the Cookidoo API host** with a real
-browser's TLS fingerprint, using [`curl_cffi`](https://pypi.org/project/curl-cffi/)
-(`impersonate="chrome"`). Everything else — login (on the separate Vorwerk/CIAM host) and all
-reads — keeps the normal aiohttp path unchanged. TLS certificate verification stays on and the
-egress-proxy support (`HTTPS_PROXY` / `NO_PROXY`) is preserved.
+1. **Edge fingerprinting.** Cookidoo serves its API behind an edge (Cloudflare) that
+   fingerprints the TLS / HTTP-2 handshake. Reads, login and endpoint discovery pass from an
+   ordinary HTTP client, but a plain Python/aiohttp write is rejected *before it reaches the
+   application*. (Verified: the identical PATCH gets a plain client blocked at the edge and
+   `200` with a browser fingerprint.)
+2. **One field per request.** Even with a browser fingerprint, a PATCH carrying several
+   recipe fields at once is rejected by the application with a generic `400` (`clientError`),
+   while the very same fields each succeed when sent on their own — this is exactly how the web
+   editor saves. (Verified: multi-field body `400`, every field individually `200`.)
+3. **Fresh-stub propagation lag.** A create makes an empty recipe stub, then the content is
+   written to it. The first write immediately after the create is rejected with `400` for a few
+   seconds until the new stub has propagated. (Verified: a write ~0.2–1.9 s after create `400`,
+   ~4 s after `200`.)
 
-This is controlled by `COOKIDOO_TLS_IMPERSONATE` (default `chrome`). Set it to `off` (or an
-empty value) to disable impersonation and fall back to plain aiohttp — recipe writes are then
-expected to fail with a `403` while reads keep working. The value is read at login, so a change
-takes effect on the next (re)connect.
+So the server:
 
-> Edge fingerprinting rules can change over time. If writes start failing again, updating
-> `curl_cffi` or pinning a newer `COOKIDOO_TLS_IMPERSONATE` target (e.g. `chrome131`) is the
-> first thing to try.
+- sends **only the mutating requests to the Cookidoo API host** with a real browser's TLS
+  fingerprint, using [`curl_cffi`](https://pypi.org/project/curl-cffi/)
+  (`impersonate="chrome"`). Everything else — login (on the separate Vorwerk/CIAM host) and all
+  reads — keeps the normal aiohttp path unchanged;
+- populates a custom recipe **one field per PATCH**, in a fixed order (ingredients before the
+  steps that reference them), rather than in a single combined body;
+- **retries each field with backoff** (up to ~11 s total) so the first write rides out the
+  fresh-stub delay and transient rate-limit (`429`) responses.
+
+Populating is not atomic — the API offers no transaction, and the editor patches field by
+field too — so a write that fails partway leaves a partially filled recipe and surfaces the
+error. TLS certificate verification stays on throughout and the egress-proxy support
+(`HTTPS_PROXY` / `NO_PROXY`) is preserved.
+
+The fingerprint is controlled by `COOKIDOO_TLS_IMPERSONATE` (default `chrome`). Set it to `off`
+(or an empty value) to disable impersonation and fall back to plain aiohttp — recipe writes are
+then expected to fail while reads keep working. The value is read at login, so a change takes
+effect on the next (re)connect. The field-by-field populate and the retry are always on.
+
+> Edge fingerprinting and the write-side validation can change over time. If writes start
+> failing again, updating `curl_cffi` or pinning a newer `COOKIDOO_TLS_IMPERSONATE` target
+> (e.g. `chrome131`) is the first thing to try.
 
 ## Usage
 

@@ -24,7 +24,6 @@ from urllib.parse import parse_qs, urlparse
 
 from aiohttp import ClientSession, ClientTimeout
 from cookidoo_api import (
-    Cookidoo,
     CookidooAdditionalItem,
     CookidooAuthData,
     CookidooAuthException,
@@ -63,6 +62,7 @@ from devices import (
     ModeCatalog,
     parse_editor_html,
 )
+from fieldwise_recipe import FieldwiseCookidoo as Cookidoo
 from guided import to_instruction
 from schemas import CustomRecipe
 from security import failure_host_trace, redact, register_secret
