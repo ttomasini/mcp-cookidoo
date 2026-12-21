@@ -252,6 +252,44 @@ Modes are written with their name, so the text should not repeat it ("then start
 ingredient list. Invalid settings and links are rejected. `get_custom_recipe` returns steps
 in the same format, so a recipe keeps its settings and links when edited.
 
+## How custom recipes are saved
+
+`cookidoo-api` saves a custom recipe in one PATCH that carries the whole recipe, right after
+creating an empty stub. Cookidoo no longer accepts that, for two reasons (both measured on
+cookidoo.de, December 2026):
+
+1. **One field per request.** A PATCH with several recipe fields in its body is rejected with
+   a generic `400` (`clientError`, "Leider ist ein Problem aufgetreten."). The same fields
+   are accepted one at a time; the web editor also saves field by field.
+2. **A new stub needs a moment.** The first write to a just-created recipe is rejected with
+   the same `400` for a few seconds (measured: under 2 s rejected, about 4 s accepted).
+
+So the server writes a custom recipe one field per PATCH, ingredients before the steps that
+link to them. Each PATCH is sent at once. A failed one is sent again only if that can help,
+at most 4 times, each after 2 s plus a random 0–1.5 s:
+
+| Cookidoo answers | What the server does |
+|---|---|
+| `400` on the first field | retries: a new recipe is not writable yet |
+| `400` on a later field | gives up: the content itself was rejected |
+| `429` (rate limit) | waits once if `Retry-After` allows a retry within 10 s, otherwise gives up and says to try again later |
+| `5xx`, timeout, connection error | retries |
+| any other error | gives up |
+
+In practice only the first field of a new recipe waits, so an upload takes a few seconds
+longer than one request. Updates go the same way.
+
+Saving is not atomic: Cookidoo has no transaction, so a save that fails partway leaves the
+recipe partly written. The error then names the field where saving stopped and the fields
+already saved, e.g. `Stopped at recipe field 'ingredients'; fields already saved: name,
+yield, tools, prepTime, cookTime, totalTime.` A failed create leaves an empty recipe on the
+account; its ID is in the server log ("was created but could not be populated"), and it shows
+up in `list_custom_recipes` to be deleted.
+
+This replaces a private method of `cookidoo-api` (`fieldwise_recipe.py`). The server checks
+at start that the library still has the methods it relies on. If not, it still starts, so
+reading recipes keeps working, and logs a warning that saving custom recipes will likely fail.
+
 ## Backup
 
 `backup.py` copies the account to Markdown files: your own recipes, your collections and the

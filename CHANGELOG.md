@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Saving custom recipes**: `upload_custom_recipe` and `update_custom_recipe` failed with
+  "Update custom recipe failed due to request exception" (Cookidoo answered `400`), and every
+  failed upload left an empty recipe on the account. Cookidoo now rejects a PATCH with several
+  recipe fields in one body, and rejects the first write to a just-created recipe for a few
+  seconds. The recipe is now saved one field per request, ingredients before the steps that
+  link to them; only the first field of a new recipe waits (2 s plus a random 0–1.5 s, at
+  most 4 retries), so an upload takes a few seconds longer
+
+### Changed
+- A save that fails partway names the field where it stopped and the fields already saved:
+  "Stopped at recipe field 'ingredients'; fields already saved: name, yield, tools, prepTime,
+  cookTime, totalTime." Cookidoo has no transaction, so those fields are changed
+- Saving retries only what a retry can fix: a `400` on the first field, `5xx`, timeouts and
+  connection errors. A rate limit (`429`) is reported as such ("try again later"); it is
+  waited out once only if Cookidoo's `Retry-After` allows a retry within 10 s
+- The fix replaces a private method of cookidoo-api (`fieldwise_recipe.py`). If an upgrade of
+  the library changes it, the server still starts and logs that saving custom recipes will
+  likely fail; reading is not affected
+
 ## [2.3.1] - 2026-12-05
 
 ### Fixed

@@ -24,7 +24,6 @@ from urllib.parse import parse_qs, urlparse
 
 from aiohttp import ClientSession, ClientTimeout
 from cookidoo_api import (
-    Cookidoo,
     CookidooAdditionalItem,
     CookidooAuthData,
     CookidooAuthException,
@@ -63,6 +62,12 @@ from devices import (
     ModeCatalog,
     parse_editor_html,
 )
+
+# Not the library class: a subclass that writes custom recipes one field per PATCH,
+# because Cookidoo rejects the library's single combined PATCH (see fieldwise_recipe).
+# Kept under the name Cookidoo so the rest of this module and the tests that patch
+# cookidoo_service.Cookidoo keep working unchanged.
+from fieldwise_recipe import FieldwiseCookidoo as Cookidoo
 from guided import to_instruction
 from schemas import CustomRecipe
 from security import failure_host_trace, redact, register_secret

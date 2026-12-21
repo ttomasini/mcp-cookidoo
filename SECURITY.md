@@ -29,7 +29,8 @@ Only the latest release receives security fixes.
 - **TLS certificate verification is always on** for connections to Cookidoo. There is no
   switch to disable it, and CI fails on code that would.
 - **Secrets are redacted** from logs and from error messages returned to the model
-  (password, tokens, `Authorization` headers, cookies). Login tokens stay in memory.
+  (password, tokens, `Authorization` headers, cookies). Login tokens stay in memory. When
+  saving a recipe fails partway, the error names only recipe field names, never their content.
 - **Recipe content is untrusted input.** Recipe names, steps, notes and collection names
   come from Cookidoo and from other users. Tools return them as data; a malicious recipe
   could still try to instruct the model (prompt injection). Keep your MCP client's
@@ -51,5 +52,8 @@ Only the latest release receives security fixes.
   pull requests, and checks every tool output and log record for the password and tokens.
 - **Supply chain:** dependencies are capped and locked (`uv.lock`), audited with
   `pip-audit`, updated through Dependabot; GitHub Actions are pinned by commit SHA.
+  cookidoo-api is capped to one minor version also because the server replaces one of its
+  private methods (`fieldwise_recipe.py`); a library that no longer fits is logged at start
+  and caught by the tests.
   Docker images are signed keyless with cosign; release files carry build provenance
   (see the README for the verify commands). Releases run the full CI first.

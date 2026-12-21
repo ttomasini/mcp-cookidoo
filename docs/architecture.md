@@ -12,6 +12,7 @@ short text for the model. Everything that talks to Cookidoo goes through the ser
 | `tools/` | The other tool groups, one module each: `account`, `shopping_list`, `meal_plan`, `recipe_collections`, `custom_recipes` (copy, image), `thermomix` (`get_thermomix_modes`) |
 | `tools/common.py` | Annotation presets (`READ_ONLY`, `WRITE`, `DESTRUCTIVE`, …), the `@tool` decorator, `service()`, `require_confirm`, ID and list helpers, `one_line` |
 | `cookidoo_service.py` | `CookidooSettings` (from the environment), `CookidooService`: login and session, one method per Cookidoo operation, device resolution, the mode catalog |
+| `fieldwise_recipe.py` | `FieldwiseCookidoo`, the cookidoo-api client the service uses: saves custom recipes one field per PATCH, with retries by status (see [Saving custom recipes](#saving-custom-recipes)) |
 | `schemas.py` | Pydantic models of the recipe JSON: `CustomRecipe`, `Step`, the settings per mode |
 | `guided.py` | Steps ↔ Cookidoo annotations: writes settings into the step text (en/fr/de) and back (`to_instruction`, `from_raw`) |
 | `devices.py` | TM5/TM6/TM7 limits (`MODE_RULES`), `check_steps`, `ModeCatalog`, the editor-page parser |
@@ -57,6 +58,7 @@ generate_recipe_structure / upload_custom_recipe / update_custom_recipe
        ├─ check_steps (devices.py)           limits per mode and device
        └─ to_instruction (guided.py)         rendered as for the upload
   └─ create/update (cookidoo_service.py)     annotations sent to Cookidoo
+       └─ FieldwiseCookidoo                  one field per PATCH (fieldwise_recipe.py)
 ```
 
 `get_custom_recipe` goes the other way with `from_raw`, leniently: recipes already on
@@ -65,6 +67,32 @@ Cookidoo are returned whatever their values, and are checked again only when sav
 The per-mode limits are a snapshot of the Cookidoo editor's script; the weekly live run
 (`tests/live/test_live_editor.py`) compares them with the live editor. See
 [device-modes-analysis.md](device-modes-analysis.md).
+
+## Saving custom recipes
+
+Cookidoo rejects a PATCH with several recipe fields in one body (`400`), and rejects the
+first write to a just-created recipe for a few seconds. cookidoo-api sends the whole recipe
+in one PATCH right after the create, so `FieldwiseCookidoo` (`fieldwise_recipe.py`) replaces
+the library's private `_patch_custom_recipe` and sends one field per PATCH, in the order of
+`_FIELD_ORDER` (ingredients before the steps that link to them).
+
+- **Why a subclass that replaces a private method**: everything around it stays the library's
+  own: building the payload, the image check, the create, merging an update with the
+  existing recipe, reloading the result. Splitting the save in the service instead would
+  rebuild those steps or call the same private helpers. The proper fix is upstream.
+- **Wiring**: `cookidoo_service` imports it as `Cookidoo`, so the service and the tests that
+  patch `cookidoo_service.Cookidoo` are unchanged.
+- **Retries** (`_retry_wait`): by the HTTP status behind the library's
+  `CookidooRequestException` (its `__cause__`). A `400` only on the first field; `5xx`,
+  timeouts and connection errors on any field; a `429` once, only if `Retry-After` is at most
+  10 s; anything else not at all. The first attempt is immediate, each retry waits 2 s plus
+  a random 0–1.5 s.
+- **Partial saves**: there is no transaction. On a failure, the error keeps its type and is
+  extended by the field where it stopped and the fields already saved (names only).
+- **Library changes**: `_check_base_contract` checks at import that the private members it
+  uses still exist, and only logs a warning if not, so reading keeps working. The tests also
+  go through the library's public `create_custom_recipe` / `update_custom_recipe` and fail if
+  the save no longer goes through the override (`tests/test_fieldwise_recipe.py`).
 
 ## Adding a tool
 
