@@ -26,13 +26,15 @@ import asyncio
 import importlib.metadata
 import inspect
 import logging
-import random
 from collections.abc import Mapping
 from http import HTTPStatus
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import ClientError, ClientResponseError
 from cookidoo_api import Cookidoo, CookidooException, CookidooRequestException
+
+if TYPE_CHECKING:  # yarl comes with aiohttp; only needed for the annotation
+    from yarl import URL
 
 _log = logging.getLogger("cookidoo_mcp")
 
@@ -63,8 +65,8 @@ def _ordered_fields(payload: dict[str, Any]) -> list[tuple[str, Any]]:
 
 
 # Each field PATCH fires once immediately. Whether a failure is retried depends on why
-# it failed (see _retry_wait); a retry waits _PATCH_RETRY_BASE_S plus a fresh random
-# jitter of 0.._PATCH_RETRY_JITTER_S seconds, at most _PATCH_RETRIES times per field.
+# it failed (see _retry_wait); a retry waits a fixed _PATCH_RETRY_WAIT_S seconds, at
+# most _PATCH_RETRIES times per field.
 #
 # - 400 on the first field: a freshly created stub is rejected with 400 for a few
 #   seconds (measured ~2-4s) until it has propagated, so this is retried. Updates send
@@ -78,14 +80,9 @@ def _ordered_fields(payload: dict[str, Any]) -> list[tuple[str, Any]]:
 #   repeated safely, so these are retried.
 # - Anything else (403, 404, 409, 422, ...): a retry won't change it: give up.
 _PATCH_RETRIES = 4
-_PATCH_RETRY_BASE_S = 2.0
-_PATCH_RETRY_JITTER_S = 1.5
+# Above the measured ~2-4 s a fresh stub needs, so one retry usually suffices.
+_PATCH_RETRY_WAIT_S = 2.5
 _RETRY_AFTER_MAX_S = 10.0
-
-
-def _backoff_s() -> float:
-    """The wait before a retry: the base delay plus a fresh random jitter."""
-    return _PATCH_RETRY_BASE_S + random.uniform(0.0, _PATCH_RETRY_JITTER_S)
 
 
 def _retry_after_s(headers: Mapping[str, str] | None) -> int | None:
@@ -113,15 +110,15 @@ def _retry_wait(
     if isinstance(cause, ClientResponseError):
         status = cause.status
         if status == HTTPStatus.BAD_REQUEST:
-            return _backoff_s() if first_field else None
+            return _PATCH_RETRY_WAIT_S if first_field else None
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             retry_after = _retry_after_s(cause.headers)
             if waited_for_429 or retry_after is None or retry_after > _RETRY_AFTER_MAX_S:
                 return None
             return retry_after
-        return _backoff_s() if status >= HTTPStatus.INTERNAL_SERVER_ERROR else None
+        return _PATCH_RETRY_WAIT_S if status >= HTTPStatus.INTERNAL_SERVER_ERROR else None
     if isinstance(cause, (TimeoutError, ClientError)):
-        return _backoff_s()
+        return _PATCH_RETRY_WAIT_S
     return None
 
 
@@ -224,7 +221,7 @@ class FieldwiseCookidoo(Cookidoo):
             saved.append(field)
 
     async def _patch_field(
-        self, url: Any, field: str, value: Any, operation: str, *, first_field: bool
+        self, url: URL, field: str, value: Any, operation: str, *, first_field: bool
     ) -> None:
         """PATCH a single field, retrying only failures a retry can fix (see _retry_wait).
 

@@ -8,7 +8,7 @@
   failed upload left an empty recipe on the account. Cookidoo now rejects a PATCH with several
   recipe fields in one body, and rejects the first write to a just-created recipe for a few
   seconds. The recipe is now saved one field per request, ingredients before the steps that
-  link to them; only the first field of a new recipe waits (2 s plus a random 0–1.5 s, at
+  link to them; only the first field of a new recipe waits (2.5 s per retry, at
   most 4 retries), so an upload takes a few seconds longer
 
 ### Changed

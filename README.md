@@ -266,7 +266,7 @@ cookidoo.de, December 2026):
 
 So the server writes a custom recipe one field per PATCH, ingredients before the steps that
 link to them. Each PATCH is sent at once. A failed one is sent again only if that can help,
-at most 4 times, each after 2 s plus a random 0–1.5 s:
+at most 4 times, each after 2.5 s:
 
 | Cookidoo answers | What the server does |
 |---|---|

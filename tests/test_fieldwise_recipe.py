@@ -196,17 +196,12 @@ def _delays(sleep: AsyncMock) -> list[float]:
     return [c.args[0] for c in sleep.await_args_list]
 
 
-def _is_backoff(delay: float) -> bool:
-    base = fieldwise_recipe._PATCH_RETRY_BASE_S
-    return base <= delay <= base + fieldwise_recipe._PATCH_RETRY_JITTER_S
-
-
 async def test_first_field_400_is_retried_until_the_stub_is_writable(sleep):
     inst = _probe()
     inst._request_json = AsyncMock(side_effect=[_http_error(400), _http_error(400), None])
     await inst._patch_field(_URL, "name", "X", "op", first_field=True)
     assert inst._request_json.await_count == 3
-    assert len(_delays(sleep)) == 2 and all(map(_is_backoff, _delays(sleep)))
+    assert _delays(sleep) == [fieldwise_recipe._PATCH_RETRY_WAIT_S] * 2
 
 
 async def test_first_field_400_fires_at_once_then_gives_up_after_the_budget(sleep):
@@ -217,9 +212,10 @@ async def test_first_field_400_fires_at_once_then_gives_up_after_the_budget(slee
     with pytest.raises(CookidooRequestException):
         await inst._patch_field(_URL, "name", "X", "op", first_field=True)
     assert inst._request_json.await_count == 1 + fieldwise_recipe._PATCH_RETRIES
-    # first attempt is immediate: one wait per retry, each base + jitter
-    assert len(_delays(sleep)) == fieldwise_recipe._PATCH_RETRIES
-    assert all(map(_is_backoff, _delays(sleep)))
+    # first attempt is immediate: one fixed wait per retry
+    assert (
+        _delays(sleep) == [fieldwise_recipe._PATCH_RETRY_WAIT_S] * fieldwise_recipe._PATCH_RETRIES
+    )
 
 
 async def test_later_field_400_gives_up_at_once(sleep):
@@ -242,7 +238,7 @@ async def test_populate_retries_400_only_on_the_first_field(sleep):
         await inst._patch_custom_recipe("01ABC", payload, "op")
     sent = [next(iter(c.kwargs["json"])) for c in inst._request_json.await_args_list]
     assert sent == ["name", "name", "yield", "ingredients"]  # instructions never sent
-    assert len(_delays(sleep)) == 1
+    assert _delays(sleep) == [fieldwise_recipe._PATCH_RETRY_WAIT_S]
 
 
 async def test_429_with_a_short_retry_after_waits_that_long_once(sleep):
@@ -295,7 +291,7 @@ async def test_transient_errors_are_retried_on_any_field(sleep, error):
     inst._request_json = AsyncMock(side_effect=[error, None])
     await inst._patch_field(_URL, "instructions", [], "op", first_field=False)
     assert inst._request_json.await_count == 2
-    assert all(map(_is_backoff, _delays(sleep)))
+    assert _delays(sleep) == [fieldwise_recipe._PATCH_RETRY_WAIT_S]
 
 
 @pytest.mark.parametrize(

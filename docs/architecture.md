@@ -85,8 +85,7 @@ the library's private `_patch_custom_recipe` and sends one field per PATCH, in t
 - **Retries** (`_retry_wait`): by the HTTP status behind the library's
   `CookidooRequestException` (its `__cause__`). A `400` only on the first field; `5xx`,
   timeouts and connection errors on any field; a `429` once, only if `Retry-After` is at most
-  10 s; anything else not at all. The first attempt is immediate, each retry waits 2 s plus
-  a random 0–1.5 s.
+  10 s; anything else not at all. The first attempt is immediate, each retry waits 2.5 s.
 - **Partial saves**: there is no transaction. On a failure, the error keeps its type and is
   extended by the field where it stopped and the fields already saved (names only).
 - **Library changes**: `_check_base_contract` checks at import that the private members it
